@@ -5,26 +5,62 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 )
 
-const httpGetTimeout = 20 * time.Second
+const (
+	httpGetTimeout        = 20 * time.Second
+	dialAttemptTimeout    = httpGetTimeout / 2
+	minDialAttemptTimeout = 2 * time.Second
+	maxRedirects          = 10
+)
 
-var errBadHTTPStatus = errors.New("bad http status")
+var (
+	errBadHTTPStatus    = errors.New("bad http status")
+	errSSRFRedirect     = errors.New("redirect blocked: destination is a private or non-https address")
+	errTooManyRedirects = errors.New("redirect blocked: too many redirects")
+)
 
 type TempFileSystem struct {
-	files []*os.File
+	files      []*os.File
+	httpClient *http.Client
+	resolver   hostResolver
+	// pinnedAddrs stores the validated IP set for each hostname in the current
+	// download chain. Written by pinOriginDirect (initial origin) and checkRedirect
+	// (cross-origin redirects); consumed by dialContext to prevent DNS rebinding.
+	pinnedAddrs map[string][]string
+	mu          sync.Mutex
 }
 
 func NewTempFileSystem() *TempFileSystem {
-	return &TempFileSystem{files: []*os.File{}}
+	return newTempFileSystemWithDialer(&net.Resolver{PreferGo: true})
+}
+
+func newTempFileSystemWithDialer(resolver hostResolver) *TempFileSystem {
+	tfs := &TempFileSystem{
+		files:       []*os.File{},
+		resolver:    resolver,
+		pinnedAddrs: make(map[string][]string),
+	}
+	dialer := &net.Dialer{}
+	//nolint:forcetypeassert // http.DefaultTransport is always *http.Transport
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = tfs.dialContext(dialer)
+	tfs.httpClient = &http.Client{
+		Timeout:       httpGetTimeout,
+		CheckRedirect: tfs.checkRedirect,
+		Transport:     transport,
+	}
+	return tfs
 }
 
 func (fs *TempFileSystem) DownloadTempFile(dir, pattern string, url *url.URL) (string, error) {
-	bytes, err := getBytesFromURL(url)
+	bytes, err := fs.getBytesFromURL(url)
 	if err != nil {
 		return "", fmt.Errorf("failed to download file from %s: %w", url, err)
 	}
@@ -65,15 +101,34 @@ func (fs *TempFileSystem) RemoveTempFiles() []error {
 	return errs
 }
 
-func getBytesFromURL(url *url.URL) ([]byte, error) {
+func (fs *TempFileSystem) getBytesFromURL(url *url.URL) ([]byte, error) {
+	// Clear pinned addresses from any previous download chain so stale IPs
+	// are not reused if DNS has changed between sequential downloads.
+	fs.mu.Lock()
+	fs.pinnedAddrs = make(map[string][]string)
+	fs.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), httpGetTimeout)
 	defer cancel()
+
+	// Pin the initial origin so same-origin redirects that force a new connection
+	// (e.g. after Connection: close) cannot reach a different IP via DNS rebinding.
+	// In direct mode pinOriginDirect resolves and stores the IPs; in proxy mode
+	// pinOriginProxy is a no-op (the proxy resolves the CONNECT target itself).
+	pinFn := fs.pinOriginDirect
+	if proxyForRequest(url) != nil {
+		pinFn = pinOriginProxy
+	}
+	if err := pinFn(ctx, url); err != nil {
+		return nil, err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP GET request for %s: %w", url, err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := fs.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP GET request failed for %s: %w", url, err)
 	}
