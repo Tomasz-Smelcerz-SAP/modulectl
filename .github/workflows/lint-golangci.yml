@@ -14,16 +14,20 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - name: Checkout modulectl
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.mod'
+          go-version-file: './go.mod'
           cache: false
-      - name: Get configuration
-        uses: ./.github/actions/configuration
-        id: configuration
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9.2.1
+
+      - name: Install yq
+        uses: kyma-project/lifecycle-manager/.github/actions/install-yq@0f253f8be7bd16bda915951cc6a52ac2b369fa00 # main
         with:
-          version: v${{ steps.configuration.outputs.golangci_lint_version }}
-          args: --verbose
+          yq_version: 4.45.1
+
+      - name: Run lint
+        run: make lint
+        env:
+          GOSUMDB: sum.golang.org
