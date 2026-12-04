@@ -323,12 +323,24 @@ func (fs *TempFileSystem) checkRedirect(req *http.Request, via []*http.Request) 
 // IPs in pinnedAddrs so dialContext uses them for all connections to that host
 // during this download chain — including same-origin redirects that force a new
 // connection. This closes the DNS rebinding window for the initial origin.
+//
+// Pinning is skipped for proxied requests: an HTTPS proxy resolves the CONNECT
+// target itself and the hostname need not resolve locally. checkRedirect's DNS
+// validation still covers redirect destinations in that path.
 func (fs *TempFileSystem) pinOrigin(ctx context.Context, reqURL *url.URL) error {
 	host := reqURL.Hostname()
 	if net.ParseIP(host) != nil {
 		return nil // IP literal — no resolution needed
 	}
-	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+	// Skip pinning if the request will be routed through a proxy.
+	proxyReq, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), nil)
+	if err != nil {
+		return fmt.Errorf("failed to build proxy-check request for %s: %w", reqURL, err)
+	}
+	if proxyURL, _ := http.ProxyFromEnvironment(proxyReq); proxyURL != nil {
+		return nil
+	}
+	if ascii, idnaErr := idna.Lookup.ToASCII(host); idnaErr == nil {
 		host = ascii
 	}
 	addrs, err := fs.resolver.LookupHost(ctx, host)
