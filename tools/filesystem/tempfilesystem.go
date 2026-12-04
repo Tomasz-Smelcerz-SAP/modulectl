@@ -319,6 +319,28 @@ func (fs *TempFileSystem) checkRedirect(req *http.Request, via []*http.Request) 
 	return nil
 }
 
+// pinOrigin resolves the initial request URL's hostname and stores the validated
+// IPs in pinnedAddrs so dialContext uses them for all connections to that host
+// during this download chain — including same-origin redirects that force a new
+// connection. This closes the DNS rebinding window for the initial origin.
+func (fs *TempFileSystem) pinOrigin(ctx context.Context, reqURL *url.URL) error {
+	host := reqURL.Hostname()
+	if net.ParseIP(host) != nil {
+		return nil // IP literal — no resolution needed
+	}
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	addrs, err := fs.resolver.LookupHost(ctx, host)
+	if err != nil {
+		return fmt.Errorf("failed to resolve origin host %s: %w", host, err)
+	}
+	fs.mu.Lock()
+	fs.pinnedAddrs[host] = addrs
+	fs.mu.Unlock()
+	return nil
+}
+
 func (fs *TempFileSystem) getBytesFromURL(url *url.URL) ([]byte, error) {
 	// Clear pinned addresses from any previous download chain so stale IPs
 	// are not reused if DNS has changed between sequential downloads.
@@ -328,6 +350,14 @@ func (fs *TempFileSystem) getBytesFromURL(url *url.URL) ([]byte, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), httpGetTimeout)
 	defer cancel()
+
+	// Pin the initial origin so same-origin redirects that force a new connection
+	// (e.g. after Connection: close) cannot be redirected to a private IP via DNS
+	// rebinding. Cross-origin redirect destinations are pinned by checkRedirect.
+	if err := fs.pinOrigin(ctx, url); err != nil {
+		return nil, err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP GET request for %s: %w", url, err)

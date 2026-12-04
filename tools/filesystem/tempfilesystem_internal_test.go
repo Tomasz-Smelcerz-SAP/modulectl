@@ -440,6 +440,55 @@ func (c *countingResolver) LookupHost(ctx context.Context, host string) ([]strin
 	return c.delegate.LookupHost(ctx, host)
 }
 
+// --- pinOrigin unit tests ---
+
+func TestPinOrigin_PinsInitialOrigin(t *testing.T) {
+	fs := newTempFileSystemWithDialer(&stubResolver{addrs: []string{"1.1.1.1"}})
+	parsedURL, err := url.Parse("https://cdn.example.com/manifest.yaml")
+	require.NoError(t, err)
+
+	require.NoError(t, fs.pinOrigin(t.Context(), parsedURL))
+
+	fs.mu.Lock()
+	pinned := fs.pinnedAddrs["cdn.example.com"]
+	fs.mu.Unlock()
+	assert.Equal(t, []string{"1.1.1.1"}, pinned)
+}
+
+func TestPinOrigin_IPLiteral_Skipped(t *testing.T) {
+	// IP literal origins need no resolution — pinOrigin must not call LookupHost.
+	lookups := 0
+	fs := newTempFileSystemWithDialer(&countingResolver{
+		delegate: &stubResolver{addrs: []string{"1.1.1.1"}},
+		count:    &lookups,
+	})
+	parsedURL, err := url.Parse("https://1.1.1.1/manifest.yaml")
+	require.NoError(t, err)
+
+	require.NoError(t, fs.pinOrigin(t.Context(), parsedURL))
+	assert.Equal(t, 0, lookups)
+}
+
+func TestPinOrigin_SameOriginRedirectUsesPinnedAddresses(t *testing.T) {
+	// After pinOrigin runs, a same-origin redirect must find the host in pinnedAddrs
+	// so dialContext uses the validated IPs rather than re-resolving — closing the
+	// DNS rebinding window for Connection: close same-origin redirects.
+	fs := newTempFileSystemWithDialer(&stubResolver{addrs: []string{"1.1.1.1"}})
+	parsedURL, err := url.Parse("https://cdn.example.com/manifest.yaml")
+	require.NoError(t, err)
+	require.NoError(t, fs.pinOrigin(t.Context(), parsedURL))
+
+	// Same-origin redirect — checkRedirect returns nil without resolving.
+	req := makeReq(t, "https://cdn.example.com/next")
+	require.NoError(t, fs.checkRedirect(req, via(t, "https://cdn.example.com/manifest.yaml")))
+
+	// pinnedAddrs must still hold the original IPs — not been cleared or overwritten.
+	fs.mu.Lock()
+	pinned := fs.pinnedAddrs["cdn.example.com"]
+	fs.mu.Unlock()
+	assert.Equal(t, []string{"1.1.1.1"}, pinned)
+}
+
 // --- resolveAndValidate unit tests ---
 
 func TestResolveAndValidate_PublicAddresses_Allowed(t *testing.T) {
