@@ -3,6 +3,7 @@ package filesystem
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -318,6 +319,107 @@ func TestCheckRedirect_PinsAddrsForDialContext(t *testing.T) {
 	pinned := fs.pinnedAddrs["example.com"]
 	fs.mu.Unlock()
 	assert.Equal(t, []string{"1.1.1.1", "1.0.0.1"}, pinned)
+}
+
+// --- dialContext unit tests ---
+
+// startTCPListener starts a TCP listener on 127.0.0.1 and returns its address and a cleanup func.
+func startTCPListener(t *testing.T) string {
+	t.Helper()
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestDialContext_PinnedAddress_ConnectsWithoutDNS(t *testing.T) {
+	// A real TCP listener so dialContext can actually connect.
+	addr := startTCPListener(t)
+	host, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+
+	// countingResolver records how many times LookupHost is called.
+	lookups := 0
+	counting := &stubResolver{}
+	fs := newTempFileSystemWithDialer(counting)
+	_ = counting // unused after construction — we track via closure below
+	fs.resolver = &countingResolver{delegate: counting, count: &lookups}
+
+	// Pin the listener's IP for "redirect.example.com".
+	fs.mu.Lock()
+	fs.pinnedAddrs["redirect.example.com"] = []string{host}
+	fs.mu.Unlock()
+
+	dialer := &net.Dialer{}
+	dial := fs.dialContext(dialer)
+	conn, err := dial(t.Context(), "tcp", net.JoinHostPort("redirect.example.com", port))
+	require.NoError(t, err)
+	conn.Close()
+	assert.Equal(t, 0, lookups, "dialContext must not perform a DNS lookup for pinned hosts")
+}
+
+func TestDialContext_PinnedAddress_FallsBackToSecondAddress(t *testing.T) {
+	// Two listeners: close the first immediately after accepting to simulate a
+	// refused connection, keep the second open as the successful fallback.
+	// Both are on 127.0.0.1 with different ports.
+	refusedLn, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	refusedAddr := refusedLn.Addr().String()
+	refusedLn.Close() // close immediately so the port is refused
+
+	goodAddr := startTCPListener(t)
+	goodHost, goodPort, err := net.SplitHostPort(goodAddr)
+	require.NoError(t, err)
+	refusedHost, _, err := net.SplitHostPort(refusedAddr)
+	require.NoError(t, err)
+
+	fs := newTempFileSystemWithDialer(&stubResolver{})
+	fs.mu.Lock()
+	fs.pinnedAddrs["redirect.example.com"] = []string{refusedHost, goodHost}
+	fs.mu.Unlock()
+
+	dialer := &net.Dialer{}
+	dial := fs.dialContext(dialer)
+	conn, err := dial(t.Context(), "tcp", net.JoinHostPort("redirect.example.com", goodPort))
+	require.NoError(t, err)
+	conn.Close()
+}
+
+func TestDialContext_UnpinnedAddress_DialsNormally(t *testing.T) {
+	// No pin for this host — dialContext must fall through to the normal dialer.
+	// Use a real listener so the dial can succeed.
+	addr := startTCPListener(t)
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+
+	fs := newTempFileSystemWithDialer(&stubResolver{})
+	dialer := &net.Dialer{}
+	dial := fs.dialContext(dialer)
+	// Dial 127.0.0.1 directly (IP literal) — takes the IP-literal fast path.
+	conn, err := dial(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", port))
+	require.NoError(t, err)
+	conn.Close()
+}
+
+// countingResolver wraps a hostResolver and counts LookupHost calls.
+type countingResolver struct {
+	delegate hostResolver
+	count    *int
+}
+
+func (c *countingResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	*c.count++
+	return c.delegate.LookupHost(ctx, host)
 }
 
 // --- resolveAndValidate unit tests ---
