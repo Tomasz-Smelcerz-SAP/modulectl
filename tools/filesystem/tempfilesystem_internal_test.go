@@ -444,13 +444,13 @@ func (c *countingResolver) LookupHost(ctx context.Context, host string) ([]strin
 
 func TestPinOrigin_PinsInitialOrigin(t *testing.T) {
 	fs := newTempFileSystemWithDialer(&stubResolver{addrs: []string{"1.1.1.1"}})
-	parsedURL, err := url.Parse("https://cdn.example.com/manifest.yaml")
+	parsedURL, err := url.Parse("https://localhost/manifest.yaml")
 	require.NoError(t, err)
 
 	require.NoError(t, fs.pinOrigin(t.Context(), parsedURL))
 
 	fs.mu.Lock()
-	pinned := fs.pinnedAddrs["cdn.example.com"]
+	pinned := fs.pinnedAddrs["localhost"]
 	fs.mu.Unlock()
 	assert.Equal(t, []string{"1.1.1.1"}, pinned)
 }
@@ -474,17 +474,17 @@ func TestPinOrigin_SameOriginRedirectUsesPinnedAddresses(t *testing.T) {
 	// so dialContext uses the validated IPs rather than re-resolving — closing the
 	// DNS rebinding window for Connection: close same-origin redirects.
 	fs := newTempFileSystemWithDialer(&stubResolver{addrs: []string{"1.1.1.1"}})
-	parsedURL, err := url.Parse("https://cdn.example.com/manifest.yaml")
+	parsedURL, err := url.Parse("https://localhost/manifest.yaml")
 	require.NoError(t, err)
 	require.NoError(t, fs.pinOrigin(t.Context(), parsedURL))
 
 	// Same-origin redirect — checkRedirect returns nil without resolving.
-	req := makeReq(t, "https://cdn.example.com/next")
-	require.NoError(t, fs.checkRedirect(req, via(t, "https://cdn.example.com/manifest.yaml")))
+	req := makeReq(t, "https://localhost/next")
+	require.NoError(t, fs.checkRedirect(req, via(t, "https://localhost/manifest.yaml")))
 
 	// pinnedAddrs must still hold the original IPs — not been cleared or overwritten.
 	fs.mu.Lock()
-	pinned := fs.pinnedAddrs["cdn.example.com"]
+	pinned := fs.pinnedAddrs["localhost"]
 	fs.mu.Unlock()
 	assert.Equal(t, []string{"1.1.1.1"}, pinned)
 }
