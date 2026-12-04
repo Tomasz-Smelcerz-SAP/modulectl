@@ -289,6 +289,11 @@ func (fs *TempFileSystem) checkRedirect(req *http.Request, via []*http.Request) 
 	if isPrivateIP(host) {
 		return errSSRFRedirect
 	}
+	// Normalise to punycode so the DNS lookup and pin key match what the
+	// transport uses when dialing — raw Unicode hostnames may not resolve.
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
 	// Cross-host redirect: resolve and reject if any IP is private. Store the
 	// validated set so DialContext can pin the connection without a second lookup.
 	// For proxied connections DialContext receives the proxy address and never dials
