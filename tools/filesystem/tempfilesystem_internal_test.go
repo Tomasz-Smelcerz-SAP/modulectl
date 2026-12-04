@@ -369,30 +369,48 @@ func TestDialContext_PinnedAddress_ConnectsWithoutDNS(t *testing.T) {
 }
 
 func TestDialContext_PinnedAddress_FallsBackToSecondAddress(t *testing.T) {
-	// Two listeners: close the first immediately after accepting to simulate a
-	// refused connection, keep the second open as the successful fallback.
-	// Both are on 127.0.0.1 with different ports.
-	refusedLn, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	refusedAddr := refusedLn.Addr().String()
-	refusedLn.Close() // close immediately so the port is refused
-
+	// Start a listener — only the second pinned address should reach it.
 	goodAddr := startTCPListener(t)
 	goodHost, goodPort, err := net.SplitHostPort(goodAddr)
 	require.NoError(t, err)
-	refusedHost, _, err := net.SplitHostPort(refusedAddr)
-	require.NoError(t, err)
+
+	// stubDialer records every dial attempt and fails for a configured set of IPs.
+	var dialAttempts []string
+	stub := &stubTCPDialer{
+		attempts:  &dialAttempts,
+		failHosts: map[string]bool{"192.0.2.1": true},
+	}
 
 	fs := newTempFileSystemWithDialer(&stubResolver{})
 	fs.mu.Lock()
-	fs.pinnedAddrs["redirect.example.com"] = []string{refusedHost, goodHost}
+	// First IP is an RFC 5737 TEST-NET address the stub rejects immediately.
+	// Second IP is the real listener.
+	fs.pinnedAddrs["redirect.example.com"] = []string{"192.0.2.1", goodHost}
 	fs.mu.Unlock()
 
-	dialer := &net.Dialer{}
-	dial := fs.dialContext(dialer)
+	dial := fs.dialContext(stub)
 	conn, err := dial(t.Context(), "tcp", net.JoinHostPort("redirect.example.com", goodPort))
 	require.NoError(t, err)
 	conn.Close()
+
+	require.Len(t, dialAttempts, 2, "expected exactly two dial attempts")
+	assert.Equal(t, net.JoinHostPort("192.0.2.1", goodPort), dialAttempts[0])
+	assert.Equal(t, net.JoinHostPort(goodHost, goodPort), dialAttempts[1])
+}
+
+// stubTCPDialer implements tcpDialer, recording attempts and failing configured hosts.
+type stubTCPDialer struct {
+	attempts  *[]string
+	failHosts map[string]bool
+}
+
+func (s *stubTCPDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, _, _ := net.SplitHostPort(addr)
+	*s.attempts = append(*s.attempts, addr)
+	if s.failHosts[host] {
+		return nil, errors.New("stubbed dial failure")
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, addr)
 }
 
 func TestDialContext_UnpinnedAddress_DialsNormally(t *testing.T) {

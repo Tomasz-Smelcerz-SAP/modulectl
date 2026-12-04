@@ -188,6 +188,10 @@ func (fs *TempFileSystem) RemoveTempFiles() []error {
 	return errs
 }
 
+type tcpDialer interface {
+	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
 // dialContext returns a DialContext function for the HTTP transport.
 //
 // For redirect destinations, checkRedirect resolves and validates the hostname
@@ -196,7 +200,7 @@ func (fs *TempFileSystem) RemoveTempFiles() []error {
 //
 // For the initial request or proxy addresses (no pinnedAddrs entry), it dials
 // normally so internal URLs and proxy hostnames are unaffected.
-func (fs *TempFileSystem) dialContext(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+func (fs *TempFileSystem) dialContext(dialer tcpDialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
