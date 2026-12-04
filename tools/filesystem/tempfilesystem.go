@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -255,13 +257,18 @@ func normalizeHTTPSHost(host string) string {
 	if err != nil {
 		// No port present — host is a bare hostname or bracketed IPv6 literal.
 		// SplitHostPort strips brackets; replicate that by using it as the hostname.
-		hostname = strings.ToLower(strings.Trim(host, "[]"))
+		hostname = strings.Trim(host, "[]")
 		port = "443"
+	} else if port == "" {
+		port = "443"
+	}
+	// Use IDNA punycode normalization so that Unicode variants of the same
+	// hostname (e.g. İ.example.test vs i.example.test) are never confused.
+	// Fall back to the raw hostname if IDNA conversion fails (e.g. IP literals).
+	if ascii, idnaErr := idna.Lookup.ToASCII(hostname); idnaErr == nil {
+		hostname = ascii
 	} else {
 		hostname = strings.ToLower(hostname)
-		if port == "" {
-			port = "443"
-		}
 	}
 	return net.JoinHostPort(hostname, port)
 }

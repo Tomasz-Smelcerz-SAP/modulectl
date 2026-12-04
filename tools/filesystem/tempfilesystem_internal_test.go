@@ -266,6 +266,24 @@ func TestCheckRedirect_SameHostCaseInsensitive_Allowed(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestCheckRedirect_HomographHostname_NotSameOrigin(t *testing.T) {
+	// İ.example.test (U+0130, capital I with dot) lowercases to i.example.test
+	// via strings.ToLower, making them appear as the same origin. IDNA punycode
+	// normalization must distinguish them so the redirect is not given the
+	// trusted same-origin bypass and falls through to resolveAndValidate instead.
+	fs := newTempFileSystemWithDialer(&stubResolver{addrs: []string{"1.1.1.1"}})
+	// origin is the Unicode host; redirect destination is the visually similar ASCII host
+	req := makeReq(t, "https://i.example.test/content")
+	err := fs.checkRedirect(req, via(t, "https://İ.example.test/redirect"))
+	// Must NOT take the same-origin bypass — resolveAndValidate runs and allows
+	// the public IP, so no error expected. The important thing is it was validated.
+	require.NoError(t, err)
+	fs.mu.Lock()
+	_, pinned := fs.pinnedAddrs["i.example.test"]
+	fs.mu.Unlock()
+	assert.True(t, pinned, "i.example.test should have been resolved and pinned, not bypassed as same-origin")
+}
+
 func TestCheckRedirect_SameIPv6HostExplicitPort_Allowed(t *testing.T) {
 	// [::1] and [::1]:443 must normalize to the same origin so a same-host
 	// redirect that adds or drops the explicit port is not incorrectly blocked.
