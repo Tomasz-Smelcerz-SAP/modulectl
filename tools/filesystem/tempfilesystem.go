@@ -206,6 +206,11 @@ func (fs *TempFileSystem) dialContext(dialer *net.Dialer) func(context.Context, 
 		if net.ParseIP(host) != nil {
 			return dialer.DialContext(ctx, network, addr)
 		}
+		// Normalize to punycode so the pin lookup matches the key written by
+		// checkRedirect — the transport may preserve the original hostname case.
+		if ascii, idnaErr := idna.Lookup.ToASCII(host); idnaErr == nil {
+			host = ascii
+		}
 		fs.mu.Lock()
 		pinned, ok := fs.pinnedAddrs[host]
 		fs.mu.Unlock()
