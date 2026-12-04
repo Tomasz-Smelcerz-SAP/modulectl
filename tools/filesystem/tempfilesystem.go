@@ -299,6 +299,12 @@ func (fs *TempFileSystem) checkRedirect(req *http.Request, via []*http.Request) 
 }
 
 func (fs *TempFileSystem) getBytesFromURL(url *url.URL) ([]byte, error) {
+	// Clear pinned addresses from any previous download chain so stale IPs
+	// are not reused if DNS has changed between sequential downloads.
+	fs.mu.Lock()
+	fs.pinnedAddrs = make(map[string][]string)
+	fs.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), httpGetTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.String(), nil)
