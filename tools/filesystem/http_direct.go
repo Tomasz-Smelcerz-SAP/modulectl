@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"time"
 )
 
 type tcpDialer interface {
@@ -53,23 +52,12 @@ func (fs *TempFileSystem) dialContext(dialer tcpDialer) func(context.Context, st
 		if !ok {
 			return dialer.DialContext(ctx, network, addr)
 		}
-		// Pinned entry: dial only from the already-validated IP set.
-		// The remaining context budget is split evenly across the remaining
-		// addresses so that stalling connections cannot exhaust the full timeout.
-		// A minimum floor ensures each attempt gets at least minDialAttemptTimeout
-		// regardless of how many addresses were returned.
-		deadline, ok := ctx.Deadline()
+		// Pinned entry: dial only from the already-validated IP set, each attempt
+		// capped at minDialAttemptTimeout so a blackholed address cannot exhaust
+		// the full download budget before the next address is tried.
 		var lastErr error
-		for i, ipAddr := range pinned {
-			var perAttempt time.Duration
-			if ok {
-				remaining := time.Until(deadline)
-				left := len(pinned) - i
-				perAttempt = max(remaining/time.Duration(left), minDialAttemptTimeout)
-			} else {
-				perAttempt = dialAttemptTimeout
-			}
-			dialCtx, cancel := context.WithTimeout(ctx, perAttempt)
+		for _, ipAddr := range pinned {
+			dialCtx, cancel := context.WithTimeout(ctx, minDialAttemptTimeout)
 			conn, dialErr := dialer.DialContext(dialCtx, network, net.JoinHostPort(ipAddr, port))
 			cancel()
 			if dialErr == nil {

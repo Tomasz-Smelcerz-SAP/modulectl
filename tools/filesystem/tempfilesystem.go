@@ -15,8 +15,7 @@ import (
 
 const (
 	httpGetTimeout        = 20 * time.Second
-	dialAttemptTimeout    = httpGetTimeout / 2
-	minDialAttemptTimeout = 2 * time.Second
+minDialAttemptTimeout = 2 * time.Second
 	maxRedirects          = 10
 )
 
