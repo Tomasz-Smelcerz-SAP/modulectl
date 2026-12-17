@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/kyma-project/modulectl/internal/service/contentprovider"
 	"github.com/kyma-project/modulectl/internal/service/templategenerator"
@@ -303,6 +304,107 @@ spec:
 				require.Contains(t, mockFS.writtenTemplate, "descriptor: {}")
 			},
 		},
+		{
+			name: "Injection Regression: Icon name with newline",
+			data: defaultData,
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:    "example.com/component",
+				Version: "1.0.0",
+				Icons: contentprovider.Icons{
+					"default\ninjectedKey: injectedValue": "https://example.com/icon.png",
+				},
+			},
+			assertions: func(t *testing.T, mockFS *mockFileSystem) {
+				t.Helper()
+				var parsed map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(mockFS.writtenTemplate), &parsed))
+				require.False(t, yamlContainsKey(parsed, "injectedKey"),
+					"injectedKey must not appear as a YAML key in the parsed output")
+			},
+		},
+		{
+			name: "Injection Regression: Icon name with YAML document separator",
+			data: defaultData,
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:    "example.com/component",
+				Version: "1.0.0",
+				Icons: contentprovider.Icons{
+					"default\n---\nkind: EvilKind": "https://example.com/icon.png",
+				},
+			},
+			assertions: func(t *testing.T, mockFS *mockFileSystem) {
+				t.Helper()
+				// No document separator must appear — a second document would not be parsed by yaml.Unmarshal.
+				require.NotContains(t, mockFS.writtenTemplate, "\n---\n",
+					"output must not contain a YAML document separator")
+				var parsed map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(mockFS.writtenTemplate), &parsed))
+				require.Equal(t, "ModuleTemplate", parsed["kind"],
+					"kind must remain ModuleTemplate, not be overridden by injection")
+			},
+		},
+		{
+			name: "Injection Regression: AssociatedResources GVK group with newline",
+			data: defaultData,
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:    "example.com/component",
+				Version: "1.0.0",
+				AssociatedResources: []*metav1.GroupVersionKind{
+					{
+						Group:   "apps\ninjectedGroup: evil",
+						Version: "v1",
+						Kind:    "Deployment",
+					},
+				},
+			},
+			assertions: func(t *testing.T, mockFS *mockFileSystem) {
+				t.Helper()
+				var parsed map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(mockFS.writtenTemplate), &parsed))
+				require.False(t, yamlContainsKey(parsed, "injectedGroup"),
+					"injectedGroup must not appear as a YAML key in the parsed output")
+			},
+		},
+		{
+			name: "Injection Regression: Manager name with newline",
+			data: defaultData,
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:    "example.com/component",
+				Version: "1.0.0",
+				Manager: &contentprovider.Manager{
+					Name:      "legit-name\ninjectedName: evil",
+					Namespace: "default",
+					Group:     "apps",
+					Version:   "v1",
+					Kind:      "Deployment",
+				},
+			},
+			assertions: func(t *testing.T, mockFS *mockFileSystem) {
+				t.Helper()
+				var parsed map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(mockFS.writtenTemplate), &parsed))
+				require.False(t, yamlContainsKey(parsed, "injectedName"),
+					"injectedName must not appear as a YAML key in the parsed output")
+			},
+		},
+		{
+			name: "Injection Regression: Resource name with inline key payload",
+			data: defaultData,
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:    "example.com/component",
+				Version: "1.0.0",
+				Resources: contentprovider.Resources{
+					"rawManifest\ninjectedResource: evil": "https://example.com/manifest.yaml",
+				},
+			},
+			assertions: func(t *testing.T, mockFS *mockFileSystem) {
+				t.Helper()
+				var parsed map[string]any
+				require.NoError(t, yaml.Unmarshal([]byte(mockFS.writtenTemplate), &parsed))
+				require.False(t, yamlContainsKey(parsed, "injectedResource"),
+					"injectedResource must not appear as a YAML key in the parsed output")
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -357,4 +459,26 @@ func assertCommon(t *testing.T, mockFS *mockFileSystem) {
 	require.Contains(t, mockFS.writtenTemplate, "resourceFilePath: ./module-data.yaml")
 	require.NotContains(t, mockFS.writtenTemplate, "operator.kyma-project.io/beta")
 	require.NotContains(t, mockFS.writtenTemplate, "operator.kyma-project.io/internal")
+}
+
+// yamlContainsKey recursively checks whether key appears as a map key anywhere in the parsed YAML tree.
+func yamlContainsKey(node any, key string) bool {
+	switch v := node.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if k == key {
+				return true
+			}
+			if yamlContainsKey(child, key) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if yamlContainsKey(item, key) {
+				return true
+			}
+		}
+	}
+	return false
 }

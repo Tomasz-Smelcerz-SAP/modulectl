@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"sort"
 	"strings"
-	"text/template"
 
 	"github.com/kyma-project/lifecycle-manager/api/shared"
+	"github.com/kyma-project/lifecycle-manager/api/v1beta2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 
 	commonerrors "github.com/kyma-project/modulectl/internal/common/errors"
@@ -36,86 +39,36 @@ func NewService(fileSystem FileSystem) (*Service, error) {
 	}, nil
 }
 
-const (
-	modTemplate = `apiVersion: operator.kyma-project.io/v1beta2
-kind: ModuleTemplate
-metadata:
-  name: {{.ResourceName}}
-  namespace: ""
-{{- with .Labels}}
-  labels:
-    {{- range $key, $value := . }}
-    {{ printf "%q" $key }}: {{ printf "%q" $value }}
-    {{- end}}
-{{- end}}
-{{- with .Annotations}}
-  annotations:
-    {{- range $key, $value := . }}
-    {{ printf "%q" $key }}: {{ printf "%q" $value }}
-    {{- end}}
-{{- end}}
-spec:
-  moduleName: {{.ModuleName}}
-  version: {{.ModuleVersion}}
-  requiresDowntime: {{.RequiresDowntime}}
-  info:
-    repository: {{.Repository}}
-    documentation: {{.Documentation}}
-    {{- with .Icons}}
-    icons:
-      {{- range $key, $value := . }}
-    - name: {{ $key }}
-      link: {{ $value }}
-      {{- end}}
-    {{- end}}
-{{- with .AssociatedResources}}
-  associatedResources:
-  {{- range .}}
-  - group: {{.Group}}
-    version: {{.Version}}
-    kind: {{.Kind}}
-  {{- end}}
-{{- end}}
-{{- with .Data}}
-  data:
-{{. | indent 4}}
-{{- end}}
-{{- with .Manager}}
-  manager:
-    name: {{.Name}}
-    {{- if .Namespace}}
-    namespace: {{.Namespace}}
-    {{- end}}
-    group: {{.GroupVersionKind.Group}}
-    version: {{.GroupVersionKind.Version}}
-    kind: {{.GroupVersionKind.Kind}}
-{{- end}}
-  descriptor: {}
-{{- with .Resources}}
-  resources:
-    {{- range $key, $value := . }}
-  - name: {{ $key }}
-    link: {{ $value }}
-    {{- end}}
-{{- end}}
-`
-)
+// moduleTemplateMetadata mirrors ObjectMeta but keeps Namespace without omitempty
+// so that an empty namespace is always serialized as namespace: "".
+type moduleTemplateMetadata struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+}
 
-type moduleTemplateData struct {
-	ModuleName          string
-	ResourceName        string
-	Namespace           string
-	ModuleVersion       string
-	Repository          string
-	Documentation       string
-	Icons               contentprovider.Icons
-	Labels              map[string]string
-	Annotations         map[string]string
-	Data                string
-	AssociatedResources []*metav1.GroupVersionKind
-	Resources           contentprovider.Resources
-	Manager             *contentprovider.Manager
-	RequiresDowntime    bool
+// moduleTemplateSpec is a local mirror of v1beta2.ModuleTemplateSpec used for safe, typed
+// YAML marshaling. It omits channel and mandatory (unused, and absent from upstream omitempty)
+// so they are never serialized into the generated ModuleTemplate.
+type moduleTemplateSpec struct {
+	ModuleName          string                     `json:"moduleName,omitempty"`
+	Version             string                     `json:"version,omitempty"`
+	RequiresDowntime    bool                       `json:"requiresDowntime"`
+	Descriptor          runtime.RawExtension       `json:"descriptor"`
+	Data                *unstructured.Unstructured `json:"data,omitempty"`
+	Info                *v1beta2.ModuleInfo        `json:"info,omitempty"`
+	AssociatedResources []metav1.GroupVersionKind  `json:"associatedResources,omitempty"`
+	Manager             *v1beta2.Manager           `json:"manager,omitempty"`
+	Resources           []v1beta2.Resource         `json:"resources,omitempty"`
+}
+
+// moduleTemplateOutput is an intermediate struct used for safe, typed YAML marshaling.
+// It avoids text/template string interpolation so that attacker-controlled field values
+// (icons, GVK strings, manager names, resource names) cannot inject YAML metacharacters.
+type moduleTemplateOutput struct {
+	APIVersion string                 `json:"apiVersion"`
+	Kind       string                 `json:"kind"`
+	Metadata   moduleTemplateMetadata `json:"metadata"`
+	Spec       moduleTemplateSpec     `json:"spec"`
 }
 
 func (s *Service) GenerateModuleTemplate(
@@ -135,70 +88,188 @@ func (s *Service) GenerateModuleTemplate(
 	labels[shared.ModuleName] = shortName
 	moduleTemplateName := shortName + "-" + moduleConfig.Version
 
-	moduleTemplate, err := template.New("moduleTemplate").Funcs(template.FuncMap{
-		"yaml":   yaml.Marshal,
-		"indent": indent,
-	}).Parse(modTemplate)
+	spec, err := buildSpec(moduleConfig, shortName, data)
 	if err != nil {
-		return fmt.Errorf("failed to parse module template: %w", err)
+		return err
 	}
 
-	mtData := moduleTemplateData{
-		ModuleName:          shortName,
-		ResourceName:        moduleTemplateName,
-		ModuleVersion:       moduleConfig.Version,
-		Repository:          moduleConfig.Repository,
-		Documentation:       moduleConfig.Documentation,
-		Icons:               moduleConfig.Icons,
-		Labels:              labels,
-		Annotations:         annotations,
-		AssociatedResources: moduleConfig.AssociatedResources,
-		Manager:             moduleConfig.Manager,
-		RequiresDowntime:    moduleConfig.RequiresDowntime,
-	}
-	if moduleConfig.Manifest.IsURL() {
-		mtData.Resources = contentprovider.Resources{
-			// defaults rawManifest to Manifest; may be overwritten by explicitly provided entries
-			"rawManifest": moduleConfig.Manifest.String(),
-		}
+	output := moduleTemplateOutput{
+		APIVersion: "operator.kyma-project.io/v1beta2",
+		Kind:       "ModuleTemplate",
+		Metadata: moduleTemplateMetadata{
+			Name:      moduleTemplateName,
+			Namespace: "",
+		},
+		Spec: spec,
 	}
 
-	if len(data) > 0 {
-		crData, err := parseDefaultCRYaml(data)
-		if err != nil {
-			return fmt.Errorf("failed to parse cr data: %w", err)
-		}
-		mtData.Data = string(crData)
+	raw, err := yaml.Marshal(output)
+	if err != nil {
+		return fmt.Errorf("failed to marshal module template: %w", err)
 	}
 
-	if len(moduleConfig.Resources) > 0 {
-		mtData.Resources = copyEntries(mtData.Resources, moduleConfig.Resources)
-	}
+	result := injectQuotedMetadata(string(raw), labels, annotations)
 
-	w := &bytes.Buffer{}
-	if err = moduleTemplate.Execute(w, mtData); err != nil {
-		return fmt.Errorf("failed to execute template, %w", err)
-	}
-
-	if err = s.fileSystem.WriteFile(templateOutput, w.String()); err != nil {
+	if err = s.fileSystem.WriteFile(templateOutput, result); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
 	}
 
 	return nil
 }
 
-func parseDefaultCRYaml(data []byte) ([]byte, error) {
-	var crData map[string]any
-	if err := yaml.Unmarshal(data, &crData); err != nil {
+// buildSpec constructs the moduleTemplateSpec from a ModuleConfig.
+func buildSpec(
+	moduleConfig *contentprovider.ModuleConfig,
+	shortName string,
+	data []byte,
+) (moduleTemplateSpec, error) {
+	spec := moduleTemplateSpec{
+		ModuleName:          shortName,
+		Version:             moduleConfig.Version,
+		RequiresDowntime:    moduleConfig.RequiresDowntime,
+		Descriptor:          runtime.RawExtension{Raw: []byte("{}")},
+		Info:                buildModuleInfo(moduleConfig),
+		Manager:             buildManager(moduleConfig.Manager),
+		AssociatedResources: buildAssociatedResources(moduleConfig.AssociatedResources),
+	}
+
+	if len(data) > 0 {
+		unstructuredCR, err := parseDefaultCRUnstructured(data)
+		if err != nil {
+			return moduleTemplateSpec{}, fmt.Errorf("failed to parse cr data: %w", err)
+		}
+		spec.Data = unstructuredCR
+	}
+
+	resources := buildResources(moduleConfig)
+	if len(resources) > 0 {
+		spec.Resources = resources
+	}
+
+	return spec, nil
+}
+
+// buildModuleInfo constructs the ModuleInfo section of the spec.
+func buildModuleInfo(moduleConfig *contentprovider.ModuleConfig) *v1beta2.ModuleInfo {
+	info := &v1beta2.ModuleInfo{
+		Repository:    moduleConfig.Repository,
+		Documentation: moduleConfig.Documentation,
+	}
+	for _, name := range sortedKeys(moduleConfig.Icons) {
+		info.Icons = append(info.Icons, v1beta2.ModuleIcon{
+			Name: name,
+			Link: moduleConfig.Icons[name],
+		})
+	}
+	return info
+}
+
+// buildManager converts contentprovider.Manager to v1beta2.Manager.
+func buildManager(manager *contentprovider.Manager) *v1beta2.Manager {
+	if manager == nil {
+		return nil
+	}
+	return &v1beta2.Manager{
+		Name:      manager.Name,
+		Namespace: manager.Namespace,
+		Group:     manager.Group,
+		Version:   manager.Version,
+		Kind:      manager.Kind,
+	}
+}
+
+// buildAssociatedResources converts []*metav1.GroupVersionKind to []metav1.GroupVersionKind.
+func buildAssociatedResources(in []*metav1.GroupVersionKind) []metav1.GroupVersionKind {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]metav1.GroupVersionKind, 0, len(in))
+	for _, gvk := range in {
+		if gvk == nil {
+			continue
+		}
+		out = append(out, metav1.GroupVersionKind{
+			Group:   gvk.Group,
+			Version: gvk.Version,
+			Kind:    gvk.Kind,
+		})
+	}
+	return out
+}
+
+// buildResources merges rawManifest and explicitly provided resources into []v1beta2.Resource.
+func buildResources(moduleConfig *contentprovider.ModuleConfig) []v1beta2.Resource {
+	combined := contentprovider.Resources{}
+	if moduleConfig.Manifest.IsURL() {
+		combined["rawManifest"] = moduleConfig.Manifest.String()
+	}
+	if len(moduleConfig.Resources) > 0 {
+		combined = copyEntries(combined, moduleConfig.Resources)
+	}
+
+	if len(combined) == 0 {
+		return nil
+	}
+
+	resources := make([]v1beta2.Resource, 0, len(combined))
+	for _, name := range sortedKeys(combined) {
+		resources = append(resources, v1beta2.Resource{
+			Name: name,
+			Link: combined[name],
+		})
+	}
+	return resources
+}
+
+// parseDefaultCRUnstructured parses YAML bytes into an unstructured.Unstructured for Spec.Data.
+func parseDefaultCRUnstructured(data []byte) (*unstructured.Unstructured, error) {
+	var obj map[string]any
+	if err := yaml.Unmarshal(data, &obj); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal cr data: %w", err)
 	}
+	return &unstructured.Unstructured{Object: obj}, nil
+}
 
-	cr, err := yaml.Marshal(crData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal cr data yaml: %w", err)
+// injectQuotedMetadata inserts quoted-key labels and annotations into the YAML string
+// produced by marshaling the struct. It places them after the "namespace: """
+// line in the metadata block, matching the format expected by callers.
+//
+// Both keys and values are serialized with Go's %q verb so that YAML consumers
+// receive them as plain double-quoted strings — identical to the behaviour of the
+// former text/template that used printf "%q" for every label and annotation entry.
+func injectQuotedMetadata(yamlStr string, labels, annotations map[string]string) string {
+	nsLine := "  namespace: \"\"\n"
+	var extra bytes.Buffer
+
+	if len(labels) > 0 {
+		extra.WriteString("  labels:\n")
+		for _, key := range sortedKeys(labels) {
+			fmt.Fprintf(&extra, "    %q: %q\n", key, labels[key])
+		}
 	}
 
-	return cr, nil
+	if len(annotations) > 0 {
+		extra.WriteString("  annotations:\n")
+		for _, key := range sortedKeys(annotations) {
+			fmt.Fprintf(&extra, "    %q: %q\n", key, annotations[key])
+		}
+	}
+
+	if extra.Len() == 0 {
+		return yamlStr
+	}
+
+	return strings.Replace(yamlStr, nsLine, nsLine+extra.String(), 1)
+}
+
+// sortedKeys returns the keys of a map[string]string in sorted order for deterministic output.
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func generateLabels(config *contentprovider.ModuleConfig) map[string]string {
@@ -230,26 +301,6 @@ func generateAnnotations(config *contentprovider.ModuleConfig, isCrdClusterScope
 		annotations[shared.IsClusterScopedAnnotation] = shared.DisableLabelValue
 	}
 	return annotations
-}
-
-func indent(spaces int, input string) string {
-	out := strings.Builder{}
-
-	lines := strings.Split(input, "\n")
-
-	// remove empty line at the end of the file if any
-	if len(strings.TrimSpace(lines[len(lines)-1])) == 0 {
-		lines = lines[:len(lines)-1]
-	}
-
-	for i, line := range lines {
-		out.WriteString(strings.Repeat(" ", spaces))
-		out.WriteString(line)
-		if i < len(lines)-1 {
-			out.WriteString("\n")
-		}
-	}
-	return out.String()
 }
 
 // extractShortName extracts the last segment from a module name path.
