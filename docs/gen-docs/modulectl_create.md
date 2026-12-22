@@ -22,14 +22,14 @@ The module config file is a YAML file used to configure the following attributes
 ```yaml
 - name:                 a string, required, the name of the module
 - version:              a string, required, the version of the module
-- manifest:             a string, required, reference to the manifest, must be a URL or a local file reference: name or a relative path
+- manifest:             a string, required, reference to the manifest, must be a URL or a local file reference: bare filename only (no path separators)
 - repository:           a string, required, reference to the repository, must be a URL
 - team:                 a string, required, the name of the team responsible for the module in the "kyma/<your-team-name>" format (e.g., "kyma/jellyfish")
 - documentation:        a string, required, reference to the documentation, must be a URL
 - icons:                a map with string keys and values, required, icons used for UI
     - name:             a string, required, the name of the icon
       link:             a URL, required, the link to the icon
-- defaultCR:            a string, optional, reference to a YAML file containing the default CR for the module, must be a URL or a local file reference: name or a relative path
+- defaultCR:            a string, optional, reference to a YAML file containing the default CR for the module, must be a URL or a local file reference: bare filename only (no path separators)
 - security:             a string, optional, reference to a YAML file containing the security scanners config, must be a local file path
 - labels:               a map with string keys and values, optional, additional labels for the generated ModuleTemplate CR
 - annotations:          a map with string keys and values, optional, additional annotations for the generated ModuleTemplate CR
@@ -50,8 +50,8 @@ The module config file is a YAML file used to configure the following attributes
 - beta:                 a boolean, optional, default=false, indicates whether the module is beta
 ```
 
-The file referenced by the **manifest** attribute contains all the module's resources in a single, multi-document YAML file. These resources will be created in the Kyma cluster when the module is activated. If the attribute is a file name or a relative path, modulectl resolves its location relative to the module config file location. If it is a URL, it must be accessible from the machine where the command is executed.
-The file referenced by the **defaultCR** attribute contains a default custom resource for the module that is installed along with the module. It is additionally schema-validated against the Custom Resource Definition. If the attribute is a file name or a relative path, modulectl resolves its location relative to the module config file location. If it is a URL, it must be accessible from the machine where the command is executed.
+The file referenced by the **manifest** attribute contains all the module's resources in a single, multi-document YAML file. These resources will be created in the Kyma cluster when the module is activated. If the attribute is a bare filename (no path separators), modulectl resolves its location relative to the module config file location. If it is a URL, it must be accessible from the machine where the command is executed.
+The file referenced by the **defaultCR** attribute contains a default custom resource for the module that is installed along with the module. It is additionally schema-validated against the Custom Resource Definition. If the attribute is a bare filename (no path separators), modulectl resolves its location relative to the module config file location. If it is a URL, it must be accessible from the machine where the command is executed.
 The CRD used for the validation must exist in the set of the module's resources.
 The **resources** are copied to the ModuleTemplate **spec.resources**. If it does not have an entry named 'raw-manifest', the ModuleTemplate **spec.resources** populates this entry from the **manifest** field specified in the module config file.
 

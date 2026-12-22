@@ -33,14 +33,14 @@ A ModuleTemplate custom resource (CR) represents a module in a particular versio
       ```yaml
       name: kyma-project.io/module/<your-module-name>
       version: 0.0.1
-      manifest: ./manifest.yaml
+      manifest: manifest.yaml
       repository: https://github.com/<your-org>/<your-module>
       team: <your-team>
       documentation: https://<your-docs-url>
       icons:
         - name: icon
           url: https://<your-icon-url>
-      defaultCR: ./default-cr.yaml         # optional
+      defaultCR: default-cr.yaml         # optional
       manager:
         group: apps
         version: v1
