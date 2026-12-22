@@ -10,6 +10,7 @@ import (
 
 	commonerrors "github.com/kyma-project/modulectl/internal/common/errors"
 	"github.com/kyma-project/modulectl/internal/common/types"
+	"github.com/kyma-project/modulectl/internal/service/contentprovider"
 	"github.com/kyma-project/modulectl/internal/service/scaffold"
 	iotools "github.com/kyma-project/modulectl/tools/io"
 )
@@ -182,6 +183,22 @@ func Test_CreateScaffold_Succeeds(t *testing.T) {
 	require.NoError(t, result)
 }
 
+func Test_CreateScaffold_ModuleConfigReceivesBareFilenames_WhenDirectoryIsNonDefault(t *testing.T) {
+	dir := t.TempDir()
+	moduleConfigRecorder := &moduleConfigRecordingStub{}
+	svc, _ := scaffold.NewService(
+		moduleConfigRecorder,
+		&fileGeneratorStub{},
+		&fileGeneratorStub{},
+		&fileGeneratorStub{})
+
+	result := svc.Run(newScaffoldOptionsBuilder().withDirectory(dir).build())
+
+	require.NoError(t, result)
+	assert.Equal(t, "manifest.yaml", moduleConfigRecorder.capturedArgs[contentprovider.ArgManifestFile])
+	assert.Equal(t, "default-cr.yaml", moduleConfigRecorder.capturedArgs[contentprovider.ArgDefaultCRFile])
+}
+
 // Test Stubs
 
 var (
@@ -218,6 +235,19 @@ func (*moduleConfigStub) ForceExplicitOverwrite(_, _ string, _ bool) error {
 }
 
 func (*moduleConfigStub) GenerateFile(_ iotools.Out, _ string, _ types.KeyValueArgs) error {
+	return nil
+}
+
+type moduleConfigRecordingStub struct {
+	capturedArgs types.KeyValueArgs
+}
+
+func (*moduleConfigRecordingStub) ForceExplicitOverwrite(_, _ string, _ bool) error {
+	return nil
+}
+
+func (s *moduleConfigRecordingStub) GenerateFile(_ iotools.Out, _ string, args types.KeyValueArgs) error {
+	s.capturedArgs = args
 	return nil
 }
 
