@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	commonerrors "github.com/kyma-project/modulectl/internal/common/errors"
 	"github.com/kyma-project/modulectl/internal/common/validation"
@@ -50,6 +51,14 @@ func (opts Options) Validate() error {
 
 	if opts.ManifestFileName == "" {
 		return fmt.Errorf("opts.ManifestFileName must not be empty: %w", commonerrors.ErrInvalidOption)
+	}
+
+	if strings.Contains(opts.ManifestFileName, "/") {
+		return fmt.Errorf("opts.ManifestFileName must not contain a path separator: %w", commonerrors.ErrInvalidOption)
+	}
+
+	if strings.Contains(opts.DefaultCRFileName, "/") {
+		return fmt.Errorf("opts.DefaultCRFileName must not contain a path separator: %w", commonerrors.ErrInvalidOption)
 	}
 
 	return nil

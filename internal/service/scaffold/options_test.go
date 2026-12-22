@@ -123,6 +123,35 @@ func Test_Validate_Options(t *testing.T) {
 			errMsg:  "opts.ManifestFileName must not be empty",
 		},
 		{
+			name: "ManifestFileName contains path separator",
+			options: scaffold.Options{
+				Out:                  iotools.NewDefaultOut(io.Discard),
+				ModuleName:           "github.com/kyma-project/test",
+				Directory:            "./",
+				ModuleVersion:        "0.0.1",
+				Team:                 "test-team",
+				ModuleConfigFileName: "config.yaml",
+				ManifestFileName:     "subdir/manifest.yaml",
+			},
+			wantErr: true,
+			errMsg:  "opts.ManifestFileName must not contain a path separator",
+		},
+		{
+			name: "DefaultCRFileName contains path separator",
+			options: scaffold.Options{
+				Out:                  iotools.NewDefaultOut(io.Discard),
+				ModuleName:           "github.com/kyma-project/test",
+				Directory:            "./",
+				ModuleVersion:        "0.0.1",
+				Team:                 "test-team",
+				ModuleConfigFileName: "config.yaml",
+				ManifestFileName:     "manifest.yaml",
+				DefaultCRFileName:    "/default-cr.yaml",
+			},
+			wantErr: true,
+			errMsg:  "opts.DefaultCRFileName must not contain a path separator",
+		},
+		{
 			name: "All fields valid",
 			options: scaffold.Options{
 				Out:                    iotools.NewDefaultOut(io.Discard),
