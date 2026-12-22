@@ -12,6 +12,7 @@ import (
 type TempFileSystem interface {
 	DownloadTempFile(dir, pattern string, url *url.URL) (string, error)
 	FileExists(filePath string) (bool, error)
+	IsSymlink(filePath string) (bool, error)
 	RemoveTempFiles() []error
 }
 
@@ -54,10 +55,26 @@ func (r *FileResolver) Resolve(fileRef contentprovider.UrlOrLocalFile, basePath 
 		if !exists {
 			return "", fmt.Errorf("file does not exist: %s: %w", finalPath, commonerrors.ErrInvalidArg)
 		}
+		if err := rejectSymlink(finalPath, r.tempFileSystem); err != nil {
+			return "", err
+		}
 		return finalPath, nil
 	}
 }
 
 func (r *FileResolver) CleanupTempFiles() []error {
 	return r.tempFileSystem.RemoveTempFiles()
+}
+
+// rejectSymlink returns an error if filePath is a symlink, preventing
+// a committed symlink from silently redirecting reads outside the module directory.
+func rejectSymlink(filePath string, fs TempFileSystem) error {
+	isSymlink, err := fs.IsSymlink(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to stat file %s: %w", filePath, err)
+	}
+	if isSymlink {
+		return fmt.Errorf("file path %s is a symlink, which is not supported: %w", filePath, commonerrors.ErrInvalidArg)
+	}
+	return nil
 }

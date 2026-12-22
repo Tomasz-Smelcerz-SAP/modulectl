@@ -68,8 +68,8 @@ func ValidateModuleConfig(moduleConfig *contentprovider.ModuleConfig) error {
 		if moduleConfig.Manifest.IsEmpty() {
 			return fmt.Errorf("failed to validate manifest: must not be empty: %w", commonerrors.ErrInvalidOption)
 		}
-		if strings.HasPrefix(moduleConfig.Manifest.String(), "/") {
-			return fmt.Errorf("failed to validate manifest: must not be an absolute path: %w",
+		if strings.Contains(moduleConfig.Manifest.String(), "/") {
+			return fmt.Errorf("failed to validate manifest: must not contain a path separator: %w",
 				commonerrors.ErrInvalidOption)
 		}
 	}
@@ -114,8 +114,8 @@ func ValidateModuleConfig(moduleConfig *contentprovider.ModuleConfig) error {
 			)
 		}
 	} else {
-		if !moduleConfig.DefaultCR.IsEmpty() && strings.HasPrefix(moduleConfig.DefaultCR.String(), "/") {
-			return fmt.Errorf("failed to validate default CR: must not be an absolute path: %w",
+		if !moduleConfig.DefaultCR.IsEmpty() && strings.Contains(moduleConfig.DefaultCR.String(), "/") {
+			return fmt.Errorf("failed to validate default CR: must not contain a path separator: %w",
 				commonerrors.ErrInvalidOption)
 		}
 	}

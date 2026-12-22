@@ -88,6 +88,18 @@ func (fs *TempFileSystem) FileExists(filePath string) (bool, error) {
 	return info.Mode().IsRegular(), nil
 }
 
+// IsSymlink reports whether filePath is a symbolic link.
+func (fs *TempFileSystem) IsSymlink(filePath string) (bool, error) {
+	info, err := os.Lstat(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to lstat file %s: %w", filePath, err)
+	}
+	return info.Mode()&os.ModeSymlink != 0, nil
+}
+
 func (fs *TempFileSystem) RemoveTempFiles() []error {
 	var errs []error
 	for _, file := range fs.files {

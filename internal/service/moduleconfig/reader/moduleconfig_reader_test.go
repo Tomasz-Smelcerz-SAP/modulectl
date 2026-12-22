@@ -89,7 +89,7 @@ func Test_ValidateModuleConfig(t *testing.T) {
 			moduleConfig: &contentprovider.ModuleConfig{
 				Name:          "github.com/module-name",
 				Version:       "0.0.1",
-				Manifest:      contentprovider.MustUrlOrLocalFile("./test"), // valid local file path
+				Manifest:      contentprovider.MustUrlOrLocalFile("test.yaml"), // valid local file path
 				Repository:    exampleRepository,
 				Team:          exampleTeam,
 				Documentation: exampleDocumentation,
@@ -113,7 +113,25 @@ func Test_ValidateModuleConfig(t *testing.T) {
 				},
 			},
 			expectedError: fmt.Errorf(
-				"failed to validate manifest: must not be an absolute path: %w",
+				"failed to validate manifest: must not contain a path separator: %w",
+				commonerrors.ErrInvalidOption,
+			),
+		},
+		{
+			name: "invalid manifest path traversal",
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:          "github.com/module-name",
+				Version:       "0.0.1",
+				Manifest:      contentprovider.MustUrlOrLocalFile("../../etc/passwd"),
+				Repository:    exampleRepository,
+				Team:          exampleTeam,
+				Documentation: exampleDocumentation,
+				Icons: contentprovider.Icons{
+					"module-icon": exampleIcon,
+				},
+			},
+			expectedError: fmt.Errorf(
+				"failed to validate manifest: must not contain a path separator: %w",
 				commonerrors.ErrInvalidOption,
 			),
 		},
@@ -148,7 +166,26 @@ func Test_ValidateModuleConfig(t *testing.T) {
 				DefaultCR: contentprovider.MustUrlOrLocalFile("/some/path/test.yaml"), // invalid absolute path
 			},
 			expectedError: fmt.Errorf(
-				"failed to validate default CR: must not be an absolute path: %w",
+				"failed to validate default CR: must not contain a path separator: %w",
+				commonerrors.ErrInvalidOption,
+			),
+		},
+		{
+			name: "invalid default CR path traversal",
+			moduleConfig: &contentprovider.ModuleConfig{
+				Name:          "github.com/module-name",
+				Version:       "0.0.1",
+				Manifest:      exampleManifest,
+				Repository:    exampleRepository,
+				Team:          exampleTeam,
+				Documentation: exampleDocumentation,
+				Icons: contentprovider.Icons{
+					"module-icon": exampleIcon,
+				},
+				DefaultCR: contentprovider.MustUrlOrLocalFile("../../etc/passwd"),
+			},
+			expectedError: fmt.Errorf(
+				"failed to validate default CR: must not contain a path separator: %w",
 				commonerrors.ErrInvalidOption,
 			),
 		},
