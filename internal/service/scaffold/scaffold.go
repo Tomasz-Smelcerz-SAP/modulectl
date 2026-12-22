@@ -113,7 +113,7 @@ func (s *Service) Run(opts Options) error {
 			contentprovider.ArgModuleVersion:      opts.ModuleVersion,
 			contentprovider.ArgTeam:               opts.Team,
 			contentprovider.ArgManifestFile:       opts.ManifestFileName,
-			contentprovider.ArgDefaultCRFile:      defaultCRFilePath,
+			contentprovider.ArgDefaultCRFile:      opts.DefaultCRFileName,
 			contentprovider.ArgSecurityConfigFile: securityConfigFilePath,
 		}); err != nil {
 		return fmt.Errorf(
