@@ -14,6 +14,7 @@ import (
 	commonerrors "github.com/kyma-project/modulectl/internal/common/errors"
 	"github.com/kyma-project/modulectl/internal/service/contentprovider"
 	"github.com/kyma-project/modulectl/internal/service/fileresolver"
+	"github.com/kyma-project/modulectl/tools/filesystem"
 )
 
 const filePattern = "kyma-module-manifest-*.yaml"
@@ -183,7 +184,7 @@ func Test_Resolve_WhenLocalFile_IsSymlink_ReturnsError(t *testing.T) {
 	symlink := filepath.Join(dir, "manifest.yaml")
 	require.NoError(t, os.Symlink(target, symlink))
 
-	resolver, _ := fileresolver.NewFileResolver(filePattern, &realFileSystemStub{})
+	resolver, _ := fileresolver.NewFileResolver(filePattern, filesystem.NewTempFileSystem())
 	fileRef := urlOrFileRef("manifest.yaml")
 	result, err := resolver.Resolve(fileRef, dir)
 
@@ -200,46 +201,13 @@ func Test_Resolve_WhenLocalFile_IsSymlinkEscapingBaseDir_ReturnsError(t *testing
 	symlink := filepath.Join(dir, "manifest.yaml")
 	require.NoError(t, os.Symlink(outsideFile, symlink))
 
-	resolver, _ := fileresolver.NewFileResolver(filePattern, &realFileSystemStub{})
+	resolver, _ := fileresolver.NewFileResolver(filePattern, filesystem.NewTempFileSystem())
 	fileRef := urlOrFileRef("manifest.yaml")
 	result, err := resolver.Resolve(fileRef, dir)
 
 	require.ErrorIs(t, err, commonerrors.ErrInvalidArg)
 	assert.Contains(t, err.Error(), "is a symlink")
 	assert.Empty(t, result)
-}
-
-// realFileSystemStub delegates FileExists to the real filesystem for symlink tests.
-type realFileSystemStub struct{}
-
-func (*realFileSystemStub) DownloadTempFile(_ string, _ string, _ *url.URL) (string, error) {
-	return "file.yaml", nil
-}
-
-func (*realFileSystemStub) FileExists(filePath string) (bool, error) {
-	info, err := os.Stat(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return info.Mode().IsRegular(), nil
-}
-
-func (*realFileSystemStub) IsSymlink(filePath string) (bool, error) {
-	info, err := os.Lstat(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return info.Mode()&os.ModeSymlink != 0, nil
-}
-
-func (*realFileSystemStub) RemoveTempFiles() []error {
-	return nil
 }
 
 type tmpfileSystemStub struct{}
