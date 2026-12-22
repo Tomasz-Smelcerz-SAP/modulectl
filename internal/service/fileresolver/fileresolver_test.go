@@ -134,6 +134,10 @@ func Test_Resolve_WhenLocalFile_WithRelativePath_WithAbsoluteBasePath(t *testing
 	result, err := resolver.Resolve(fileRef, "/absolute/base")
 	require.NoError(t, err)
 	assert.Equal(t, "/absolute/base/path/to/manifest.yaml", result)
+
+	result, err = resolver.Resolve(fileRef, "/absolute/base/")
+	require.NoError(t, err)
+	assert.Equal(t, "/absolute/base/path/to/manifest.yaml", result)
 }
 
 func Test_Resolve_WhenLocalFile_WithJustFilename_WithSimpleBasePath(t *testing.T) {
