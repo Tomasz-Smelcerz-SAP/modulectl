@@ -31,7 +31,6 @@
     {
       "matchManagers": ["gomod"],
       "addLabels": ["go"],
-      "schedule": ["every day"],
       "enabled": true
     },
     {
