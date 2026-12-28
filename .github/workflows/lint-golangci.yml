@@ -23,7 +23,7 @@ jobs:
           cache: false
 
       - name: Install yq
-        uses: kyma-project/lifecycle-manager/.github/actions/install-yq@0f253f8be7bd16bda915951cc6a52ac2b369fa00 # main
+        uses: kyma-project/lifecycle-manager/.github/actions/install-yq@797435ae608045002fcf0658d05ffee9601575ea # main
         with:
           yq_version: 4.45.1
 
